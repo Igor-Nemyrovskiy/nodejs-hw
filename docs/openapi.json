@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Notes API",
-    "description": "REST API for managing notes with Express, MongoDB and Mongoose.",
-    "version": "2.0.0",
+    "description": "REST API for authentication, cookie-based sessions, and private notes built with Express, MongoDB and Mongoose. Access and session ID cookies are required for all note operations.",
+    "version": "4.0.0",
     "license": {
       "name": "ISC",
       "url": "https://opensource.org/license/ISC"
@@ -17,29 +17,209 @@
   "security": [],
   "tags": [
     {
+      "name": "Auth",
+      "description": "Register, login, refresh a session, and logout"
+    },
+    {
       "name": "Notes",
-      "description": "CRUD operations with notes"
+      "description": "Authenticated CRUD operations on the current user's notes"
     }
   ],
   "paths": {
-    "/notes": {
-      "get": {
-        "tags": ["Notes"],
-        "summary": "Get all notes",
-        "operationId": "getAllNotes",
+    "/auth/register": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Register a new user and create a session",
+        "operationId": "registerUser",
+        "description": "Creates a user with a bcrypt-hashed password, stores a session, and sets HttpOnly Secure cookies: accessToken (15 minutes), refreshToken (1 day), and sessionId (1 day). A missing username defaults to email. The password is never included in the response.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterUser"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "description": "List of all notes",
+          "201": {
+            "description": "User registered; session cookies set",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Note"
-                  }
+                  "$ref": "#/components/schemas/User"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Log in and create a new session",
+        "operationId": "loginUser",
+        "description": "Verifies the password, removes the user's previous sessions, creates a new session, and sets three HttpOnly Secure cookies. The password is excluded from the response.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginUser"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "User authenticated; session cookies set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/InvalidCredentials"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/auth/refresh": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Refresh session tokens",
+        "operationId": "refreshUserSession",
+        "description": "Reads sessionId and refreshToken from cookies (no request body). On success, deletes the previous session, creates a new one, and replaces the three cookies. If the refresh token has expired, removes the old session and clears the cookies before returning 401.",
+        "security": [
+          {
+            "refreshTokenCookie": [],
+            "sessionIdCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Session replaced and new cookies set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRefreshed"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SessionUnauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Log out and clear session cookies",
+        "operationId": "logoutUser",
+        "description": "Reads sessionId from cookies (if available), removes the matching session, clears sessionId, accessToken, and refreshToken, and responds without a body. The endpoint also succeeds when no session cookie exists.",
+        "responses": {
+          "204": {
+            "description": "Logged out; cookies cleared; no response body"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/notes": {
+      "get": {
+        "tags": ["Notes"],
+        "summary": "Get current user's notes with filters and pagination",
+        "operationId": "getAllNotes",
+        "security": [
+          {
+            "accessTokenCookie": [],
+            "sessionIdCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page number (starts at 1)",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "perPage",
+            "in": "query",
+            "required": false,
+            "description": "Items per page",
+            "schema": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 20,
+              "default": 10
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "description": "Filter by note tag",
+            "schema": {
+              "$ref": "#/components/schemas/NoteTag"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "allowEmptyValue": true,
+            "description": "Case-insensitive search in title or content; an empty value is allowed",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated notes owned by the authenticated user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedNotes"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationUnauthorized"
           },
           "500": {
             "$ref": "#/components/responses/ServerError"
@@ -48,8 +228,15 @@
       },
       "post": {
         "tags": ["Notes"],
-        "summary": "Create a new note",
+        "summary": "Create a private note",
         "operationId": "createNote",
+        "description": "userId is taken from the authenticated session and cannot be supplied in the request body.",
+        "security": [
+          {
+            "accessTokenCookie": [],
+            "sessionIdCookie": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -62,7 +249,7 @@
         },
         "responses": {
           "201": {
-            "description": "Note created successfully",
+            "description": "Note created for the authenticated user",
             "content": {
               "application/json": {
                 "schema": {
@@ -70,6 +257,12 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationUnauthorized"
           },
           "500": {
             "$ref": "#/components/responses/ServerError"
@@ -85,11 +278,17 @@
       ],
       "get": {
         "tags": ["Notes"],
-        "summary": "Get note by ID",
+        "summary": "Get a note owned by the current user",
         "operationId": "getNoteById",
+        "security": [
+          {
+            "accessTokenCookie": [],
+            "sessionIdCookie": []
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Note found successfully",
+            "description": "Note found",
             "content": {
               "application/json": {
                 "schema": {
@@ -97,6 +296,12 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationUnauthorized"
           },
           "404": {
             "$ref": "#/components/responses/NoteNotFound"
@@ -108,8 +313,15 @@
       },
       "patch": {
         "tags": ["Notes"],
-        "summary": "Update note by ID",
+        "summary": "Update a note owned by the current user",
         "operationId": "updateNote",
+        "description": "At least one of title, content or tag is required. Unknown fields are rejected.",
+        "security": [
+          {
+            "accessTokenCookie": [],
+            "sessionIdCookie": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -122,7 +334,7 @@
         },
         "responses": {
           "200": {
-            "description": "Note updated successfully",
+            "description": "Note updated",
             "content": {
               "application/json": {
                 "schema": {
@@ -130,6 +342,12 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationUnauthorized"
           },
           "404": {
             "$ref": "#/components/responses/NoteNotFound"
@@ -141,11 +359,17 @@
       },
       "delete": {
         "tags": ["Notes"],
-        "summary": "Delete note by ID",
+        "summary": "Delete a note owned by the current user",
         "operationId": "deleteNote",
+        "security": [
+          {
+            "accessTokenCookie": [],
+            "sessionIdCookie": []
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Deleted note returned successfully",
+            "description": "Deleted note returned",
             "content": {
               "application/json": {
                 "schema": {
@@ -153,6 +377,12 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationUnauthorized"
           },
           "404": {
             "$ref": "#/components/responses/NoteNotFound"
@@ -165,29 +395,142 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "accessTokenCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "accessToken",
+        "description": "HttpOnly, Secure, SameSite=None cookie; valid for 15 minutes. Sent together with sessionId."
+      },
+      "sessionIdCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "sessionId",
+        "description": "HttpOnly, Secure, SameSite=None cookie; valid for 1 day."
+      },
+      "refreshTokenCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "refreshToken",
+        "description": "HttpOnly, Secure, SameSite=None cookie; valid for 1 day. Sent together with sessionId to refresh a session."
+      }
+    },
     "parameters": {
       "NoteId": {
         "name": "noteId",
         "in": "path",
         "required": true,
-        "description": "MongoDB ObjectId of the note",
+        "description": "MongoDB ObjectId of the note (24 hexadecimal characters)",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{24}$"
         },
         "example": "6af7494d690dce7d69b25da5"
       }
     },
     "schemas": {
-      "Note": {
+      "User": {
         "type": "object",
-        "required": ["_id", "title"],
+        "required": ["_id", "email", "username"],
+        "description": "Public user data. The password (including its hash) is never returned.",
         "properties": {
           "_id": {
             "type": "string",
-            "description": "MongoDB document ID"
+            "description": "MongoDB user ID"
+          },
+          "username": {
+            "type": "string",
+            "description": "Defaults to email when not provided"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "__v": {
+            "type": "integer",
+            "description": "Mongoose version key"
+          }
+        },
+        "example": {
+          "_id": "6af7494d690dce7d69b25da4",
+          "username": "igor@example.com",
+          "email": "igor@example.com"
+        }
+      },
+      "RegisterUser": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["email", "password"],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 30,
+            "writeOnly": true,
+            "description": "Plaintext password; bcrypt-hashed before storage"
+          }
+        },
+        "example": {
+          "email": "igor@example.com",
+          "password": "TestPassword123"
+        }
+      },
+      "LoginUser": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["email", "password"],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "writeOnly": true
+          }
+        },
+        "example": {
+          "email": "igor@example.com",
+          "password": "TestPassword123"
+        }
+      },
+      "SessionRefreshed": {
+        "type": "object",
+        "required": ["message"],
+        "properties": {
+          "message": {
+            "type": "string",
+            "enum": ["Session refreshed"]
+          }
+        },
+        "example": {
+          "message": "Session refreshed"
+        }
+      },
+      "Note": {
+        "type": "object",
+        "required": ["_id", "title", "userId"],
+        "properties": {
+          "_id": {
+            "type": "string",
+            "description": "MongoDB note ID"
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "content": {
             "type": "string",
@@ -196,15 +539,17 @@
           "tag": {
             "$ref": "#/components/schemas/NoteTag"
           },
+          "userId": {
+            "type": "string",
+            "description": "MongoDB ID of the note owner"
+          },
           "createdAt": {
             "type": "string",
-            "format": "date-time",
-            "description": "Automatically added to new notes created through Mongoose"
+            "format": "date-time"
           },
           "updatedAt": {
             "type": "string",
-            "format": "date-time",
-            "description": "Automatically updated by Mongoose"
+            "format": "date-time"
           },
           "__v": {
             "type": "integer",
@@ -215,7 +560,45 @@
           "_id": "6af7494d690dce7d69b25da5",
           "title": "Buy groceries",
           "content": "Milk, eggs, bread, coffee",
-          "tag": "Shopping"
+          "tag": "Shopping",
+          "userId": "6af7494d690dce7d69b25da4"
+        }
+      },
+      "PaginatedNotes": {
+        "type": "object",
+        "required": ["page", "perPage", "totalNotes", "totalPages", "notes"],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "perPage": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 20
+          },
+          "totalNotes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of notes matching owner and filters"
+          },
+          "totalPages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            }
+          }
+        },
+        "example": {
+          "page": 1,
+          "perPage": 10,
+          "totalNotes": 0,
+          "totalPages": 0,
+          "notes": []
         }
       },
       "NoteTag": {
@@ -236,11 +619,12 @@
       },
       "NoteCreate": {
         "type": "object",
+        "additionalProperties": false,
         "required": ["title"],
         "properties": {
           "title": {
             "type": "string",
-            "description": "Required note title"
+            "minLength": 1
           },
           "content": {
             "type": "string",
@@ -251,16 +635,19 @@
           }
         },
         "example": {
-          "title": "Learn MongoDB",
-          "content": "Complete Node.js homework 02",
+          "title": "Learn Node.js",
+          "content": "Complete homework 04",
           "tag": "Todo"
         }
       },
       "NoteUpdate": {
         "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
         "properties": {
           "title": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "content": {
             "type": "string"
@@ -270,7 +657,7 @@
           }
         },
         "example": {
-          "title": "MongoDB Homework Completed",
+          "title": "Node.js Homework Completed",
           "tag": "Work"
         }
       },
@@ -282,11 +669,138 @@
             "type": "string"
           }
         }
+      },
+      "ValidationError": {
+        "type": "object",
+        "required": ["message"],
+        "properties": {
+          "statusCode": {
+            "type": "integer",
+            "example": 400
+          },
+          "error": {
+            "type": "string",
+            "example": "Bad Request"
+          },
+          "message": {
+            "type": "string",
+            "example": "Validation failed"
+          },
+          "validation": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "example": "body"
+              },
+              "keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "responses": {
+      "BadRequest": {
+        "description": "Invalid request data or email already in use",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "examples": {
+              "emailInUse": {
+                "value": {
+                  "message": "Email in use"
+                }
+              },
+              "invalidBody": {
+                "value": {
+                  "message": "Validation failed"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ValidationError": {
+        "description": "Invalid parameters or request body",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ValidationError"
+            }
+          }
+        }
+      },
+      "InvalidCredentials": {
+        "description": "Invalid email or password",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "message": "Invalid credentials"
+            }
+          }
+        }
+      },
+      "SessionUnauthorized": {
+        "description": "Session not found or refresh token expired",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "examples": {
+              "notFound": {
+                "value": {
+                  "message": "Session not found"
+                }
+              },
+              "expired": {
+                "value": {
+                  "message": "Session token expired"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AuthenticationUnauthorized": {
+        "description": "Missing/invalid session or expired access token",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "examples": {
+              "missing": {
+                "value": {
+                  "message": "Missing access token"
+                }
+              },
+              "notFound": {
+                "value": {
+                  "message": "Session not found"
+                }
+              },
+              "expired": {
+                "value": {
+                  "message": "Access token expired"
+                }
+              }
+            }
+          }
+        }
+      },
       "NoteNotFound": {
-        "description": "Note not found",
+        "description": "Note not found or owned by another user",
         "content": {
           "application/json": {
             "schema": {
