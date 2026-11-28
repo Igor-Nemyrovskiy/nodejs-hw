@@ -1,4 +1,3 @@
-import { isValidObjectId } from 'mongoose';
 import createHttpError from 'http-errors';
 import { Session } from '../models/session.js';
 import { User } from '../models/user.js';
@@ -10,7 +9,7 @@ export const authenticate = async (req, res, next) => {
     throw createHttpError(401, 'Missing access token');
   }
 
-  if (!sessionId || !isValidObjectId(sessionId)) {
+  if (!sessionId) {
     throw createHttpError(401, 'Session not found');
   }
 
